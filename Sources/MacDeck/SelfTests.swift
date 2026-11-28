@@ -782,6 +782,7 @@ enum SelfTests {
         let caExpected = Data([0x90, 0x90, 0x48, 0xb8, 0x75, 0x6f, 0x75, 0x61, 0x6c, 0x61, 0x68, 0x61, 0x48, 0x89, 0x45, 0xd0, 0xc7, 0x45, 0xd8, 0x6c, 0x70, 0x70, 0x61, 0x90]) + caMidi
         try check(caPatched == caExpected && RuntimeUpdater.patchWineCoreAudioHALOutput(caPatched) == caPatched, "RuntimeUpdater patches winecoreaudio.so get_audiounit to HALOutput idempotently while preserving MIDI DefaultOutput")
         try check(RuntimeUpdater.patchWineCoreAudioHALOutput(caOrig + caOrig) == caOrig + caOrig, "RuntimeUpdater refuses ambiguous duplicate get_audiounit matches")
+        try check(RuntimeUpdater.applyDXMTSwapContextStatePatchIfApplicable(Data("not-dxmt".utf8)) == Data("not-dxmt".utf8), "RuntimeUpdater refuses unknown d3d11.dll for SwapDeviceContextState patch")
         let fontEnvMSync = WineFonts.regeditEnvironment(prefix: dnlDisk.bottles.appendingPathComponent("Steam"), wine: fakeWineBin.path, msync: true)
         let fontEnvNoMSync = WineFonts.regeditEnvironment(prefix: dnlDisk.bottles.appendingPathComponent("Steam"), wine: fakeWineBin.path, msync: false)
         try check(fontEnvMSync["WINEMSYNC"] == "1" && fontEnvMSync["WINEESYNC"] == "0" && fontEnvMSync["WINEMSYNC_QLIMIT"] == "512" && (fontEnvMSync["WINEDLLOVERRIDES"]?.contains("mscoree,mshtml=") == true), "WineFonts regedit environment aligns with Steam MSync and suppresses Mono/Gecko prompts")

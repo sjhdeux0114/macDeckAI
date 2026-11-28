@@ -109,6 +109,10 @@ spec = importlib.util.spec_from_file_location("identity_patch", root / "scripts/
 patcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(patcher)
 patched, functions = patcher.patch((dxmt / "x86_64-windows/d3d11.dll").read_bytes())
+swap_spec = importlib.util.spec_from_file_location("swapstate_patch", root / "scripts/patch-dxmt-swapstate.py")
+swap_patcher = importlib.util.module_from_spec(swap_spec)
+swap_spec.loader.exec_module(swap_patcher)
+patched, swap_functions, _ = swap_patcher.patch(patched)
 (runtime / "lib/wine/x86_64-windows/d3d11.dll").write_bytes(patched)
 u32_spec = importlib.util.spec_from_file_location("user32_patch", root / "scripts/patch-wine-user32.py")
 u32_patcher = importlib.util.module_from_spec(u32_spec)
@@ -140,6 +144,7 @@ shutil.copy2(root / "patches/dxmt-0.80-identity-rotation.patch", licenses / "DXM
 manifest = {"artifacts": [{"file": n, "url": u, "sha256": h} for n, u, h in artifacts],
             "dxmtSource": "https://github.com/3Shain/dxmt/tree/589adb780354b461645b29999cefaf533594ee99",
             "identityPatch": {"functions": functions, "sha256": hashlib.sha256(patched).hexdigest()},
+            "swapContextStatePatch": {"functions": swap_functions, "sha256": hashlib.sha256(patched).hexdigest()},
             "user32IsWindowArrangedPatch": user32_patches,
             "coreAudioHALOutputPatch": coreaudio_patch,
             "d3d12Bridge": {

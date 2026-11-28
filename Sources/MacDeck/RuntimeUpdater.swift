@@ -442,6 +442,7 @@ enum RuntimeUpdater {
                 var bytes = try Data(contentsOf: match)
                 if arch == "x86_64-windows" && fileName == "d3d11.dll" {
                     bytes = applyDXMTIdentityPatchIfApplicable(bytes)
+                    bytes = applyDXMTSwapContextStatePatchIfApplicable(bytes)
                 }
                 try bytes.write(to: dest, options: .atomic)
                 if fileName == "winemetal.so" {
@@ -471,6 +472,27 @@ enum RuntimeUpdater {
                 return raw
             }
             patched.replaceSubrange(offset..<(offset + 16), with: replacement)
+        }
+        return Data(patched)
+    }
+
+    static func applyDXMTSwapContextStatePatchIfApplicable(_ raw: Data) -> Data {
+        let sha = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
+        let allowed = Set([
+            "7ca382af0eb32d8a432f6efb14d594fefb45673663be1f7e6682254bff885c47",
+            "cafb32ba2b58e2e8decc1d6feabccdc131e1bf186713b34913a98974f94a3f02"
+        ])
+        let offsets = [0x1151f0, 0x1343c0]
+        let expected: [UInt8] = [0x53, 0x48, 0x83, 0xec, 0x60]
+        let replacement: [UInt8] = [0x4d, 0x85, 0xc0, 0x74, 0x07, 0x49, 0xc7, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3]
+        guard allowed.contains(sha) else { return raw }
+        var patched = [UInt8](raw)
+        for offset in offsets {
+            guard offset + replacement.count <= patched.count,
+                  Array(patched[offset..<(offset + expected.count)]) == expected else {
+                return raw
+            }
+            patched.replaceSubrange(offset..<(offset + replacement.count), with: replacement)
         }
         return Data(patched)
     }

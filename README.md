@@ -1,6 +1,6 @@
 # MacDeck (macDeckAI)
 
-> 최신 빌드 완료 · 배포 인증 대기(2026-11-28, v0.6.1): Dub Night Live(`steam:5099290`)의 Electron/Chromium 142 실행 크래시(`user32.dll!IsWindowArranged` 누락), AudioService 샌드박스 반복 종료, macOS 마이크 입력 실패(`winecoreaudio.so` `DefaultOutput`→`HALOutput`), Steam 첫 설치 한글 글꼴 등록 오류(`WineFonts` MSync 정합·타임아웃 확장)를 해결했습니다. 자체검사 **245개**, deep/strict 서명, 신규 prefix 한글 글꼴 등록(0.23s), Dub Night Live DXMT Metal 88 FPS·MacBook Pro 마이크 48kHz(1920/1920 프레임) 및 `MacDeck-v0.6.1.dmg`(SHA-256 `65bd772089d92cc7dbec2a57702165fd771cd94e6b570b546dab775bd9620acc`) 내부 앱 245검사·서명까지 통과했으며 GitHub 인증 후 푸시·v0.6.1 릴리즈 게시 대기 중입니다.
+> 최신 빌드 완료 · 배포 인증 대기(2026-11-28, v0.6.1): Dub Night Live(`steam:5099290`)의 Electron/Chromium 142 실행 크래시(`user32.dll!IsWindowArranged` 누락), 5초 뒤 종료(DXMT `SwapDeviceContextState` abort), AudioService 샌드박스 반복 종료, macOS 마이크 입력 실패(`winecoreaudio.so` `DefaultOutput`→`HALOutput`), Steam 첫 설치 한글 글꼴 등록 오류(`WineFonts` MSync 정합·타임아웃 확장)를 모두 해결했습니다. 자체검사 **246개**, deep/strict 서명, 패치 테스트 4종, 신규 prefix 한글 글꼴 등록(0.23s), Dub Night Live 30초 무크래시·DXMT Metal 100 FPS·마이크 캘리브레이션(`+21 ms`, 368,640/368,640 프레임) 및 `MacDeck-v0.6.1.dmg`(510 MiB, SHA-256 `d3ac298c99eb8c239784b060d9139bed619083b0ad42230b1e8777a433ace946`) 내부 앱 246검사·서명까지 통과했으며 GitHub 인증 후 푸시·v0.6.1 릴리즈 게시 대기 중입니다.
 
 > 현재 인계(2026-10-24): PC 초기화 전 다른 Mac용 [인계 문서](docs/PC-MIGRATION-HANDOFF.ko.md)를 작성했습니다. 코드·배포 기준, Git 미포함 데이터 위치, 별도 백업 필요 항목, 새 Mac 빌드/복원/검증 순서를 보존합니다. 실제 사용자 데이터 백업·새 PC 복원은 수행하지 않았으며 다음 작업은 비공개 데이터 보관 및 새 Mac 검증입니다.
 
@@ -1402,3 +1402,10 @@ macDeckAI/
   - Steam 경유 Dub Night Live 실행 및 MIC CHECK 실기 확인: Apple M5 Metal HUD(`DXMT D3D11 FL_11_1 v0.80`, `1512x982`, `88.62 FPS`), `MacBook Pro 마이크` 48kHz 1ch 오픈 및 1920/1920 프레임 정상 전달(`evidence/dub-night-live-v061-mic-metal.png`). 온라인 멀티플레이·장시간 플레이·타 게임 오디오 회귀는 별도 검증 필요.
   - `dist/MacDeck-v0.6.1.dmg` (509 MiB, SHA-256 `65bd772089d92cc7dbec2a57702165fd771cd94e6b570b546dab775bd9620acc`) `hdiutil verify` 및 읽기 전용 마운트 내부 앱 **245 checks passed**·deep/strict 서명 PASS.
 - 남은 작업: 이 Mac에 GitHub 인증(`gh` CLI 또는 HTTPS PAT/SSH 키)이 아직 없어 로컬 커밋 완료 후 사용자 인증을 거쳐 `origin/main` 푸시 및 GitHub `v0.6.1` 릴리즈(`MacDeck-v0.6.1.dmg`, `.sha256`) 게시를 마무리한다.
+
+
+### 2026-11-28 · v0.6.1 후속 — DXMT `SwapDeviceContextState` 5초 뒤 종료 해결
+
+- 원인: 화면 표시 약 5초 뒤 Chromium 142 GPU 프로세스가 호출하는 `ID3D11DeviceContext1::SwapDeviceContextState`가 DXMT v0.80 `d3d11.dll`에서 미구현 `abort()`(`exit code 3`)를 호출해 게임이 종료되던 문제를 확인.
+- 변경: `scripts/patch-dxmt-swapstate.py`, `scripts/test-dxmt-swapstate-patch.py`, `scripts/prepare-metal-runtime.py`, `Sources/MacDeck/RuntimeUpdater.swift`, `Sources/MacDeck/GameProfiles.swift`, `Sources/MacDeck/SelfTests.swift`에 DXMT v0.80 `SwapDeviceContextState` 두 템플릿 구현의 안전 반환 패치(`*ppPreviousState = NULL; return`) 및 회귀 검사를 추가.
+- 검증: `dist/MacDeck.app` **246 checks passed**·deep/strict 서명 PASS, 패치 테스트 4종 PASS, Steam 온라인 Dub Night Live **30초 무크래시·100.00 FPS·마이크 캘리브레이션 +21 ms(368,640/368,640 프레임)** 확인(`evidence/dub-night-live-v061-swapfix-100fps.png`), 최종 `dist/MacDeck-v0.6.1.dmg`(510 MiB, SHA-256 `d3ac298c99eb8c239784b060d9139bed619083b0ad42230b1e8777a433ace946`) `hdiutil verify` 및 읽기 전용 마운트 내부 앱 **246 checks passed**·서명 PASS.

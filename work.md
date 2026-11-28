@@ -1,6 +1,6 @@
 # MacDeck 누적 작업 기록
 
-> 최신 빌드 완료 · 배포 인증 대기(2026-11-28, v0.6.1): Dub Night Live(`steam:5099290`, Electron 39/Chromium 142) 구동 불가·마이크 캡처 실패·Steam 첫 설치 한글 글꼴 등록 오류를 근본 해결했다. 번들 Wine 10.0 `user32.dll`(x64/x86) `IsWindowArranged` 스텁 보완, `winecoreaudio.so` `get_audiounit` `HALOutput` 전환(마이크 `-10879` 해결), `NSMicrophoneUsageDescription` 추가, exact `steam:5099290` 전용 `--no-sandbox` 프로필, `WineFonts` MSync 정합·30초 대기·폴백을 구현하고 `RuntimeUpdater`에도 보존 반영했다. 앱 자체검사 **245개**, deep/strict 서명, 패치 테스트 3종, 신규 MSync prefix 한글 글꼴 등록(0.23s), Steam 경유 Dub Night Live 온라인·Metal HUD(`DXMT D3D11 FL_11_1`, 88.62 FPS)·MacBook Pro 마이크 48kHz(1920/1920 프레임), `MacDeck-v0.6.1.dmg`(509 MiB, SHA-256 `65bd772089d92cc7dbec2a57702165fd771cd94e6b570b546dab775bd9620acc`) 읽기 전용 마운트 내부 앱 245검사·서명까지 PASS. 로컬 Git 커밋 준비 후 GitHub 푸시·v0.6.1 릴리즈 업로드를 위한 GitHub 인증이 필요하다.
+> 최신 빌드 완료 · 배포 인증 대기(2026-11-28, v0.6.1): Dub Night Live(`steam:5099290`, Electron 39/Chromium 142) 구동 불가·5초 뒤 종료(`SwapDeviceContextState` abort)·마이크 캡처 실패·Steam 첫 설치 한글 글꼴 등록 오류를 모두 해결했다. 번들 Wine 10.0 `user32.dll`(x64/x86) `IsWindowArranged` 스텁, `winecoreaudio.so` `get_audiounit` `HALOutput` 전환(`-10879` 해결), DXMT v0.80 `d3d11.dll` `SwapDeviceContextState` 안전 반환 패치(`exit 3` 해결), `NSMicrophoneUsageDescription`, exact `steam:5099290` 전용 `--no-sandbox` 프로필, `WineFonts` MSync 정합·30초 대기·폴백을 구현하고 `RuntimeUpdater`에도 보존 반영했다. 앱 자체검사 **246개**, deep/strict 서명, 패치 테스트 4종, 신규 MSync prefix 한글 글꼴 등록(0.23s), Steam 온라인 Dub Night Live 30초 무크래시·Metal HUD(`DXMT D3D11 FL_11_1`, 100.00 FPS)·마이크 캘리브레이션(`+21 ms`, 368,640/368,640 프레임), `MacDeck-v0.6.1.dmg`(510 MiB, SHA-256 `d3ac298c99eb8c239784b060d9139bed619083b0ad42230b1e8777a433ace946`) 읽기 전용 마운트 내부 앱 246검사·서명까지 PASS. 로컬 커밋 완료 후 GitHub 푸시·v0.6.1 릴리즈 업로드를 위한 GitHub 인증 대기 중.
 
 > 현재 인계(2026-10-24): PC 초기화 전 다른 Mac용 [인계 문서](docs/PC-MIGRATION-HANDOFF.ko.md)를 작성했습니다. 코드·배포 기준, Git 미포함 데이터 위치, 별도 백업 필요 항목, 새 Mac 빌드/복원/검증 순서를 보존합니다. 실제 사용자 데이터 백업·새 PC 복원은 수행하지 않았으며 다음 작업은 비공개 데이터 보관 및 새 Mac 검증입니다.
 
@@ -2245,3 +2245,20 @@ Wine 실행·다운로드·GUI 검사는 실행 환경에 따라 샌드박스 �
   - Dub Night Live의 실제 온라인 파티/멀티플레이, 장시간 녹음/재생, 게임패드 조작은 사용자 실기 확인 전이므로 프로필 상태는 `failing`(revision 3)을 유지하며 정상 구동으로 자동 승격하지 않는다.
   - 이 Mac에 `gh` CLI와 GitHub push 자격 증명(`osxkeychain` 토큰 또는 SSH 키)이 아직 설정되지 않아 원격 푸시 및 GitHub v0.6.1 릴리즈 업로드는 사용자 인증 후 마무리해야 한다.
 - 남은 작업: 로컬 변경 커밋 및 `git diff --check` 확인 → 사용자 GitHub 인증(`gh auth login` 또는 GitHub PAT/SSH) 확보 → `origin/main` 푸시 및 GitHub `v0.6.1` 릴리즈(`MacDeck-v0.6.1.dmg`, `.sha256`) 게시 및 서버 digest 일치 검증.
+
+
+### 2026-11-28 · v0.6.1 후속 수정 — Dub Night Live 5초 뒤 종료(`DXMT SwapDeviceContextState` abort) 해결
+
+- 요청: v0.6.1 실기 테스트에서 Dub Night Live 실행 후 약 5초 뒤 종료(`exit code 3`)되는 현상 해결.
+- 원인: `WINEDEBUG=+seh` 및 Chromium GPU 로그 추적 결과, 화면 표시 약 5~7초 뒤 Chromium 142 GPU 프로세스가 `ID3D11DeviceContext1::SwapDeviceContextState`를 호출할 때 DXMT v0.80 `x86_64-windows/d3d11.dll`의 두 템플릿 구현(`ContextInternalState` `0x1151f0`, `DeferredContextInternalState` `0x1343c0`)이 `src/d3d11/d3d11_context_impl.cpp:SwapDeviceContextState` 오류 출력 직후 `abort()`(`raise(22)` = `SIGABRT`, `exit code 3`)를 호출해 GPU/메인 프로세스를 강제 종료시키고 있었다. (`--disable-features=SkiaGraphite`만으로는 해당 호출을 회피하지 못함을 대조 테스트로 확인.)
+- 변경 파일·내용:
+  - `scripts/patch-dxmt-swapstate.py`, `scripts/test-dxmt-swapstate-patch.py`: pinned DXMT v0.80 `x86_64-windows/d3d11.dll`(원본 또는 `SetRotation` 패치본)의 두 `SwapDeviceContextState` COFF 심볼 프롤로그(`53 48 83 ec 60`)를 검증한 뒤 `test r8, r8; je +7; mov qword ptr [r8], 0; ret`(13바이트)로 치환해 `abort()` 없이 `*ppPreviousState = NULL` 안전 반환하도록 패치(멱등성 및 무관 DLL 거부 검증 포함).
+  - `scripts/prepare-metal-runtime.py`, `Sources/MacDeck/RuntimeUpdater.swift`: 번들 런타임 빌드 및 DXMT 자동 업데이트 시 `applyDXMTIdentityPatchIfApplicable` 직후 `SwapDeviceContextState` 패치를 연쇄 적용하고 `runtime-manifest.json`에 기록.
+  - `Sources/MacDeck/GameProfiles.swift`, `Sources/MacDeck/SelfTests.swift`: `steam:5099290` 프로필 revision 4 기록(`status: .failing` 유지, 자동 승격 없음) 및 미확인 DLL 거부 회귀 검사 추가(총 **246개**).
+- 공통 런타임 변경 영향 안내: `d3d11.dll` 패치는 공유 DXMT v0.80 바이너리 변경으로 기존 정상 게임 보호 지문(`GameProfileStore.baseline`)에 감지된다. 기존 게임이 호출하지 않는 미구현 `abort()` 경로만 안전 반환으로 바꿨으며, 타 게임의 보호 기준을 자동 승인하지 않는다.
+- 실제 실행한 검증과 결과:
+  - `dist/MacDeck.app` 자체검사 **246 checks passed**, `codesign --verify --deep --strict dist/MacDeck.app` PASS.
+  - 패치 테스트 4종(`test-dxmt-patch.py`, `test-dxmt-swapstate-patch.py`, `test-user32-patch.py`, `test-coreaudio-patch.py`) 전원 PASS.
+  - Steam 온라인 상태 Dub Night Live 30초 연속 실기 테스트: **30초 무크래시 생존**, Apple M5 Metal HUD **`100.00 FPS`(GPU `1.57ms`, `DXMT D3D11 FL_11_1 v0.80`)**, 마이크 캘리브레이션 **`+21 ms` 측정 및 7.7초 테이크 368,640/368,640 프레임 무손실 전달**, Steam 워크숍/커뮤니티 로드 확인(`evidence/dub-night-live-v061-swapfix-100fps.png`).
+  - 최종 `dist/MacDeck-v0.6.1.dmg`(510 MiB, SHA-256 `d3ac298c99eb8c239784b060d9139bed619083b0ad42230b1e8777a433ace946`): `hdiutil verify` PASS, 읽기 전용 마운트 내부 `MacDeck.app` **246 checks passed** 및 `codesign --verify --deep --strict` PASS 후 정상 언마운트.
+- 남은 작업: 로컬 커밋 → 사용자 GitHub 인증 확보 후 `origin/main` 푸시 및 GitHub `v0.6.1` 릴리즈(`MacDeck-v0.6.1.dmg`, `.sha256`) 게시·해시 검증. Steam Big Picture 내부에서 직접 Dub Night Live를 실행할 경우 Steam이 `--no-sandbox`를 전달하지 않으므로 MacDeck의 실행 버튼 사용(또는 Steam 시작 옵션 `--no-sandbox` 설정)을 안내한다.
