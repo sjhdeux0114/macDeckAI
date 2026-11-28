@@ -1,5 +1,7 @@
 # MacDeck (macDeckAI)
 
+> 최신 빌드 완료 · 배포 인증 대기(2026-11-28, v0.6.1): Dub Night Live(`steam:5099290`)의 Electron/Chromium 142 실행 크래시(`user32.dll!IsWindowArranged` 누락), AudioService 샌드박스 반복 종료, macOS 마이크 입력 실패(`winecoreaudio.so` `DefaultOutput`→`HALOutput`), Steam 첫 설치 한글 글꼴 등록 오류(`WineFonts` MSync 정합·타임아웃 확장)를 해결했습니다. 자체검사 **245개**, deep/strict 서명, 신규 prefix 한글 글꼴 등록(0.23s), Dub Night Live DXMT Metal 88 FPS·MacBook Pro 마이크 48kHz(1920/1920 프레임) 및 `MacDeck-v0.6.1.dmg`(SHA-256 `65bd772089d92cc7dbec2a57702165fd771cd94e6b570b546dab775bd9620acc`) 내부 앱 245검사·서명까지 통과했으며 GitHub 인증 후 푸시·v0.6.1 릴리즈 게시 대기 중입니다.
+
 > 현재 인계(2026-10-24): PC 초기화 전 다른 Mac용 [인계 문서](docs/PC-MIGRATION-HANDOFF.ko.md)를 작성했습니다. 코드·배포 기준, Git 미포함 데이터 위치, 별도 백업 필요 항목, 새 Mac 빌드/복원/검증 순서를 보존합니다. 실제 사용자 데이터 백업·새 PC 복원은 수행하지 않았으며 다음 작업은 비공개 데이터 보관 및 새 Mac 검증입니다.
 
 
@@ -1383,3 +1385,20 @@ macDeckAI/
 - 남은 작업: 사용자가 별도 비공개 데이터를 보관한 뒤 새 Mac에서 경로·런타임·게임별 재검증. 이번 요청으로 PC 삭제는 실행하지 않는다.
 
 - 인계 문서 필수 내용·참조 문서 경로 검사 및 `git diff --check` PASS. 최초 검증 문자열은 문서 표현과 불일치해 실패했으며 올바른 문구로 수정 후 PASS. 첫 커밋/푸시는 sandbox의 .git 쓰기 제한·DNS 제한으로 실패하여 권한 확장 실행으로 재시도한다.
+
+
+### 2026-11-28 · v0.6.1 Dub Night Live 구동·마이크 해결 및 Steam 한글 글꼴 등록 수정
+
+- 요청: Dub Night Live(`steam:5099290`) 구동 불가 및 마이크 문제 해결, MacDeck 첫 Steam 설치 시 한글 글꼴 등록 오류 점검·수정, 빌드·GitHub 푸시·릴리즈 배포.
+- 주요 변경:
+  - **Wine `user32.dll` `IsWindowArranged` 스텁 보완** (`scripts/patch-wine-user32.py`, `scripts/test-user32-patch.py`, `scripts/prepare-metal-runtime.py`, `Sources/MacDeck/RuntimeUpdater.swift`): Electron 39 / Chromium 142 앱이 전체화면 표시 시 delay-load하는 `USER32.dll!IsWindowArranged` 누락으로 `DelayLoadFailureHook` 크래시(`-36861`)가 발생하던 문제를 x64/x86 기존 패딩 내 무손실·멱등 export 보완으로 해결.
+  - **Wine `winecoreaudio.so` 마이크 입력 `HALOutput` 수정** (`scripts/patch-wine-coreaudio.py`, `scripts/test-coreaudio-patch.py`, `scripts/prepare-metal-runtime.py`, `Sources/MacDeck/RuntimeUpdater.swift`, `scripts/build-mac-app.sh`): Wine 10.0_8의 `get_audiounit`가 `DefaultOutput`을 고정 사용해 마이크 입력 시 `-10879 (kAudioUnitErr_InvalidProperty)`가 발생하던 문제를 상위 Wine 11과 동일한 `kAudioUnitSubType_HALOutput`으로 수정(MIDI `AUGraphAddNode` 보존)하고, `MacDeck.app` 및 `wine` `Info.plist`에 `NSMicrophoneUsageDescription` 추가.
+  - **exact App ID 전용 `--no-sandbox` 프로필** (`Sources/MacDeck/GameProfiles.swift`, `Sources/MacDeck/Library.swift`): `steam:5099290`에만 `chromiumNoSandbox`를 허용·적용해 AudioService `PreSandboxHook` 반복 크래시를 해소하고 타 게임·공유 Steam Big Picture 비간섭 유지(프로필 상태 `failing` revision 3 유지, 자동 승격 없음).
+  - **Steam 첫 설치 한글 글꼴 등록 오류 수정** (`Sources/MacDeck/WineFonts.swift`): `regedit.exe` 실행 환경에 `WINEMSYNC=1`, `WINEESYNC=0`, `WINEMSYNC_QLIMIT=512`, `mscoree,mshtml=` 억제를 정합하고 대기 시간을 30초로 확장, 비-MSync 환경 1회 폴백 및 깨진 심볼릭 링크 복구 추가.
+  - **회귀 테스트 및 v0.6.1 패키징** (`Sources/MacDeck/SelfTests.swift`, `scripts/build-mac-app.sh`): 앱 버전 `0.6.1` / build `16`, 신규 회귀 검사 15종 추가.
+- 검증 결과:
+  - `dist/MacDeck.app` 자체검사 **245 checks passed**, `--console-ui-test` PASS, `codesign --verify --deep --strict` PASS, 패치 테스트 3종(`test-user32-patch.py`, `test-coreaudio-patch.py`, `test-dxmt-patch.py`) PASS.
+  - 신규 MSync prefix 한글 글꼴 `regedit.exe` 등록 0.23s 성공(exit 0) 및 레지스트리 반영 확인.
+  - Steam 경유 Dub Night Live 실행 및 MIC CHECK 실기 확인: Apple M5 Metal HUD(`DXMT D3D11 FL_11_1 v0.80`, `1512x982`, `88.62 FPS`), `MacBook Pro 마이크` 48kHz 1ch 오픈 및 1920/1920 프레임 정상 전달(`evidence/dub-night-live-v061-mic-metal.png`). 온라인 멀티플레이·장시간 플레이·타 게임 오디오 회귀는 별도 검증 필요.
+  - `dist/MacDeck-v0.6.1.dmg` (509 MiB, SHA-256 `65bd772089d92cc7dbec2a57702165fd771cd94e6b570b546dab775bd9620acc`) `hdiutil verify` 및 읽기 전용 마운트 내부 앱 **245 checks passed**·deep/strict 서명 PASS.
+- 남은 작업: 이 Mac에 GitHub 인증(`gh` CLI 또는 HTTPS PAT/SSH 키)이 아직 없어 로컬 커밋 완료 후 사용자 인증을 거쳐 `origin/main` 푸시 및 GitHub `v0.6.1` 릴리즈(`MacDeck-v0.6.1.dmg`, `.sha256`) 게시를 마무리한다.

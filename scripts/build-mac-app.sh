@@ -19,8 +19,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>dev.macdeck.app</string>
 <key>CFBundleExecutable</key><string>MacDeck</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.6.0</string>
-<key>CFBundleVersion</key><string>15</string>
+<key>CFBundleShortVersionString</key><string>0.6.1</string>
+<key>CFBundleVersion</key><string>16</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIconName</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -28,6 +28,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>LSSupportsGameMode</key><true/>
 <key>GCSupportsGameMode</key><true/>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>MacDeck에서 실행되는 Windows 게임이 음성 입력 및 채팅 기능을 위해 마이크를 사용합니다.</string>
 </dict></plist>
 PLIST
 if [ -f "resources/AppIcon.icns" ]; then

@@ -92,7 +92,12 @@ if wine_bin.exists():
         info = plistlib.loads(wine_bytes[plist_start:plist_end])
         for key in ["LSUIElement", "LSBackgroundOnly", "CFBundleSignature", "CFBundleAllowMixedLocalizations", "CFBundleDevelopmentRegion", "CFBundleInfoDictionaryVersion"]:
             info.pop(key, None)
-        info.update(LSApplicationCategoryType="public.app-category.games", LSSupportsGameMode=True, GCSupportsGameMode=True)
+        info.update(
+            LSApplicationCategoryType="public.app-category.games",
+            LSSupportsGameMode=True,
+            GCSupportsGameMode=True,
+            NSMicrophoneUsageDescription="MacDeck games use the microphone.",
+        )
         compact = plistlib.dumps(info).replace(b"\n", b"").replace(b"\t", b"")
         if len(compact) > orig_len:
             raise RuntimeError("Game Mode plist does not fit in Wine executable")
@@ -105,6 +110,23 @@ patcher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(patcher)
 patched, functions = patcher.patch((dxmt / "x86_64-windows/d3d11.dll").read_bytes())
 (runtime / "lib/wine/x86_64-windows/d3d11.dll").write_bytes(patched)
+u32_spec = importlib.util.spec_from_file_location("user32_patch", root / "scripts/patch-wine-user32.py")
+u32_patcher = importlib.util.module_from_spec(u32_spec)
+u32_spec.loader.exec_module(u32_patcher)
+user32_patches = {}
+for arch in ["x86_64-windows", "i386-windows"]:
+    u32_path = runtime / "lib/wine" / arch / "user32.dll"
+    u32_patched, _, u32_rva = u32_patcher.patch(u32_path.read_bytes())
+    u32_path.write_bytes(u32_patched)
+    user32_patches[arch] = {"export": "IsWindowArranged", "stubRVA": hex(u32_rva), "sha256": hashlib.sha256(u32_patched).hexdigest()}
+ca_spec = importlib.util.spec_from_file_location("coreaudio_patch", root / "scripts/patch-wine-coreaudio.py")
+ca_patcher = importlib.util.module_from_spec(ca_spec)
+ca_spec.loader.exec_module(ca_patcher)
+ca_path = runtime / "lib/wine/x86_64-unix/winecoreaudio.so"
+ca_patched, ca_mod, ca_off = ca_patcher.patch(ca_path.read_bytes())
+ca_path.write_bytes(ca_patched)
+subprocess.run(["codesign", "--force", "--sign", "-", str(ca_path)], check=True)
+coreaudio_patch = {"subtype": "kAudioUnitSubType_HALOutput", "offset": hex(ca_off), "sha256": hashlib.sha256(ca_patched).hexdigest()}
 shutil.copytree(cache / "games/BrogueCE-windows", resources / "Games/BrogueCE-windows", dirs_exist_ok=True)
 licenses = resources / "Licenses"
 licenses.mkdir(exist_ok=True)
@@ -118,6 +140,8 @@ shutil.copy2(root / "patches/dxmt-0.80-identity-rotation.patch", licenses / "DXM
 manifest = {"artifacts": [{"file": n, "url": u, "sha256": h} for n, u, h in artifacts],
             "dxmtSource": "https://github.com/3Shain/dxmt/tree/589adb780354b461645b29999cefaf533594ee99",
             "identityPatch": {"functions": functions, "sha256": hashlib.sha256(patched).hexdigest()},
+            "user32IsWindowArrangedPatch": user32_patches,
+            "coreAudioHALOutputPatch": coreaudio_patch,
             "d3d12Bridge": {
                 "vulkan": "libvulkan.1.dylib -> libMoltenVK.dylib",
                 "dxgi": "lib/wine/dxgi-d3d12/x86_64-windows/dxgi.dll",

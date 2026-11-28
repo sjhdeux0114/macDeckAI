@@ -538,6 +538,24 @@ enum RuntimeUpdater {
                 }
             }
         }
+        for arch in ["x86_64-windows", "i386-windows"] {
+            let user32Target = runtimeRoot.appendingPathComponent("lib/wine/\(arch)/user32.dll")
+            if let raw = try? Data(contentsOf: user32Target) {
+                let patched = patchWineUser32IsWindowArranged(raw)
+                if patched != raw {
+                    try patched.write(to: user32Target, options: .atomic)
+                }
+            }
+        }
+        let coreAudioTarget = runtimeRoot.appendingPathComponent("lib/wine/x86_64-unix/winecoreaudio.so")
+        if let raw = try? Data(contentsOf: coreAudioTarget) {
+            let patched = patchWineCoreAudioHALOutput(raw)
+            if patched != raw {
+                try patched.write(to: coreAudioTarget, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: coreAudioTarget.path)
+                codesignAdHoc(coreAudioTarget)
+            }
+        }
         let wineBinTarget = runtimeRoot.appendingPathComponent("bin/wine")
         if var wineBytes = try? Data(contentsOf: wineBinTarget) {
             wineBytes = patchWineGameModePlist(wineBytes)
@@ -561,12 +579,171 @@ enum RuntimeUpdater {
         plist["LSApplicationCategoryType"] = "public.app-category.games"
         plist["LSSupportsGameMode"] = true
         plist["GCSupportsGameMode"] = true
+        plist["NSMicrophoneUsageDescription"] = "MacDeck games use the microphone."
         guard let xml = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
               let text = String(data: xml, encoding: .utf8) else { return wineBytes }
         let compact = Data(text.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\t", with: "").utf8)
         guard compact.count <= origLen else { return wineBytes }
         var patched = wineBytes
         patched.replaceSubrange(startRange.lowerBound..<endRange.upperBound, with: compact + Data(repeating: 0x20, count: origLen - compact.count))
+        return patched
+    }
+
+    static func patchWineUser32IsWindowArranged(_ raw: Data) -> Data {
+        let builtinMarker = Data("Wine builtin DLL".utf8)
+        guard raw.count >= 0x100, raw[0] == 0x4d, raw[1] == 0x5a,
+              raw.prefix(1024).range(of: builtinMarker) != nil else { return raw }
+        func u16(_ data: [UInt8], _ off: Int) -> UInt16 {
+            UInt16(data[off]) | (UInt16(data[off + 1]) << 8)
+        }
+        func u32(_ data: [UInt8], _ off: Int) -> UInt32 {
+            UInt32(data[off]) | (UInt32(data[off + 1]) << 8) | (UInt32(data[off + 2]) << 16) | (UInt32(data[off + 3]) << 24)
+        }
+        func putU16(_ data: inout [UInt8], _ off: Int, _ val: UInt16) {
+            data[off] = UInt8(val & 0xff); data[off + 1] = UInt8((val >> 8) & 0xff)
+        }
+        func putU32(_ data: inout [UInt8], _ off: Int, _ val: UInt32) {
+            data[off] = UInt8(val & 0xff); data[off + 1] = UInt8((val >> 8) & 0xff)
+            data[off + 2] = UInt8((val >> 16) & 0xff); data[off + 3] = UInt8((val >> 24) & 0xff)
+        }
+        func cString(_ data: [UInt8], at off: Int) -> [UInt8]? {
+            guard off >= 0, off < data.count else { return nil }
+            var end = off
+            while end < data.count && data[end] != 0 { end += 1 }
+            guard end < data.count else { return nil }
+            return Array(data[off..<end])
+        }
+
+        var bytes = [UInt8](raw)
+        let pe = Int(u32(bytes, 0x3c))
+        guard pe + 24 <= bytes.count, bytes[pe] == 0x50, bytes[pe + 1] == 0x45, bytes[pe + 2] == 0, bytes[pe + 3] == 0 else { return raw }
+        let machine = u16(bytes, pe + 4)
+        guard machine == 0x8664 || machine == 0x014c else { return raw }
+        let nsec = Int(u16(bytes, pe + 6))
+        let opt = pe + 24
+        let optsz = Int(u16(bytes, pe + 20))
+        guard opt + optsz + nsec * 40 <= bytes.count else { return raw }
+        let magic = u16(bytes, opt)
+        guard (machine == 0x8664 && magic == 0x20b) || (machine == 0x014c && magic == 0x10b) else { return raw }
+        let dd0 = opt + (magic == 0x20b ? 112 : 96)
+        let expRVA = u32(bytes, dd0)
+        let expSize = u32(bytes, dd0 + 4)
+        guard expRVA != 0, expSize >= 40 else { return raw }
+
+        struct Section { var name: String; var va: UInt32; var vs: UInt32; var rp: UInt32; var rs: UInt32; var hdrOff: Int }
+        var sections: [Section] = []
+        var textSec: Section?
+        var edataSec: Section?
+        for i in 0..<nsec {
+            let o = opt + optsz + i * 40
+            let name = String(bytes: bytes[o..<(o + 8)].prefix { $0 != 0 }, encoding: .ascii) ?? ""
+            let vs = u32(bytes, o + 8), va = u32(bytes, o + 12), rs = u32(bytes, o + 16), rp = u32(bytes, o + 20)
+            let sec = Section(name: name, va: va, vs: vs, rp: rp, rs: rs, hdrOff: o)
+            sections.append(sec)
+            if name == ".text" { textSec = sec }
+            if expRVA >= va && expRVA < va + max(vs, rs) { edataSec = sec }
+        }
+        guard let text = textSec, let edata = edataSec, expRVA == edata.va else { return raw }
+        func rvaToOff(_ rva: UInt32) -> Int? {
+            for s in sections where rva >= s.va && rva < s.va + max(s.vs, s.rs) {
+                let off = Int(s.rp) + Int(rva - s.va)
+                return off < bytes.count ? off : nil
+            }
+            return nil
+        }
+
+        guard let eo = rvaToOff(expRVA), eo + 40 <= bytes.count else { return raw }
+        let chars = u32(bytes, eo), ts = u32(bytes, eo + 4), maj = u16(bytes, eo + 8), minv = u16(bytes, eo + 10)
+        let dllNameRVA = u32(bytes, eo + 12), base = u32(bytes, eo + 16)
+        let nfuncs = Int(u32(bytes, eo + 20)), nnames = Int(u32(bytes, eo + 24))
+        let funcsRVA = u32(bytes, eo + 28), namesRVA = u32(bytes, eo + 32), ordsRVA = u32(bytes, eo + 36)
+        guard let dllNameOff = rvaToOff(dllNameRVA), let dllName = cString(bytes, at: dllNameOff),
+              let funcsOff = rvaToOff(funcsRVA), let namesOff = rvaToOff(namesRVA), let ordsOff = rvaToOff(ordsRVA),
+              funcsOff + nfuncs * 4 <= bytes.count, namesOff + nnames * 4 <= bytes.count, ordsOff + nnames * 2 <= bytes.count else { return raw }
+
+        var funcRVAs = (0..<nfuncs).map { u32(bytes, funcsOff + $0 * 4) }
+        let targetName = Array("IsWindowArranged".utf8)
+        var nameEntries: [([UInt8], UInt16)] = []
+        for i in 0..<nnames {
+            let nr = u32(bytes, namesOff + i * 4)
+            let oi = u16(bytes, ordsOff + i * 2)
+            guard let no = rvaToOff(nr), let nm = cString(bytes, at: no) else { return raw }
+            if nm == targetName { return raw } // already exported
+            nameEntries.append((nm, oi))
+        }
+        var forwarders: [(Int, [UInt8])] = []
+        for (idx, frva) in funcRVAs.enumerated() where frva >= expRVA && frva < expRVA + expSize {
+            guard let fo = rvaToOff(frva), let fstr = cString(bytes, at: fo) else { return raw }
+            forwarders.append((idx, fstr))
+        }
+
+        let stub: [UInt8] = machine == 0x8664 ? [0x31, 0xc0, 0xc3] : [0x31, 0xc0, 0xc2, 0x04, 0x00]
+        let stubOffInSec = (Int(text.vs) + 15) & ~15
+        guard stubOffInSec + stub.count <= Int(text.rs) else { return raw }
+        let stubRVA = text.va + UInt32(stubOffInSec)
+        let stubFileOff = Int(text.rp) + stubOffInSec
+        guard stubFileOff + stub.count <= bytes.count, bytes[stubFileOff..<(stubFileOff + stub.count)].allSatisfy({ $0 == 0 }) else { return raw }
+        bytes.replaceSubrange(stubFileOff..<(stubFileOff + stub.count), with: stub)
+        putU32(&bytes, text.hdrOff + 8, UInt32(stubOffInSec + stub.count))
+
+        let newOrd = UInt16(funcRVAs.count)
+        funcRVAs.append(stubRVA)
+        nameEntries.append((targetName, newOrd))
+        nameEntries.sort { $0.0.lexicographicallyPrecedes($1.0) }
+
+        var buf = [UInt8](repeating: 0, count: 40)
+        let newFuncsRVA = edata.va + UInt32(buf.count)
+        buf.append(contentsOf: [UInt8](repeating: 0, count: 4 * funcRVAs.count))
+        let newNamesRVA = edata.va + UInt32(buf.count)
+        buf.append(contentsOf: [UInt8](repeating: 0, count: 4 * nameEntries.count))
+        let newOrdsRVA = edata.va + UInt32(buf.count)
+        buf.append(contentsOf: [UInt8](repeating: 0, count: 2 * nameEntries.count))
+        while buf.count % 4 != 0 { buf.append(0) }
+
+        let newDllNameRVA = edata.va + UInt32(buf.count)
+        buf.append(contentsOf: dllName); buf.append(0)
+        for (idx, fstr) in forwarders {
+            funcRVAs[idx] = edata.va + UInt32(buf.count)
+            buf.append(contentsOf: fstr); buf.append(0)
+        }
+        var newNameRVAs: [UInt32] = []
+        var newOrds: [UInt16] = []
+        for (nm, oi) in nameEntries {
+            newNameRVAs.append(edata.va + UInt32(buf.count))
+            newOrds.append(oi)
+            buf.append(contentsOf: nm); buf.append(0)
+        }
+        guard buf.count <= Int(edata.rs), Int(edata.rp) + Int(edata.rs) <= bytes.count else { return raw }
+
+        putU32(&buf, 0, chars); putU32(&buf, 4, ts); putU16(&buf, 8, maj); putU16(&buf, 10, minv)
+        putU32(&buf, 12, newDllNameRVA); putU32(&buf, 16, base)
+        putU32(&buf, 20, UInt32(funcRVAs.count)); putU32(&buf, 24, UInt32(nameEntries.count))
+        putU32(&buf, 28, newFuncsRVA); putU32(&buf, 32, newNamesRVA); putU32(&buf, 36, newOrdsRVA)
+        for (i, v) in funcRVAs.enumerated() { putU32(&buf, Int(newFuncsRVA - edata.va) + i * 4, v) }
+        for (i, v) in newNameRVAs.enumerated() { putU32(&buf, Int(newNamesRVA - edata.va) + i * 4, v) }
+        for (i, v) in newOrds.enumerated() { putU16(&buf, Int(newOrdsRVA - edata.va) + i * 2, v) }
+
+        let newSize = buf.count
+        buf.append(contentsOf: [UInt8](repeating: 0, count: Int(edata.rs) - newSize))
+        bytes.replaceSubrange(Int(edata.rp)..<(Int(edata.rp) + Int(edata.rs)), with: buf)
+        putU32(&bytes, edata.hdrOff + 8, UInt32(newSize))
+        putU32(&bytes, dd0, edata.va)
+        putU32(&bytes, dd0 + 4, UInt32(newSize))
+        putU32(&bytes, opt + 64, 0)
+        return Data(bytes)
+    }
+
+    static func patchWineCoreAudioHALOutput(_ raw: Data) -> Data {
+        let original = Data([0x48, 0xb8, 0x75, 0x6f, 0x75, 0x61, 0x20, 0x66, 0x65, 0x64,
+                             0x48, 0x89, 0x45, 0xd0, 0xc7, 0x45, 0xd8, 0x6c, 0x70, 0x70, 0x61])
+        let replacement = Data([0x48, 0xb8, 0x75, 0x6f, 0x75, 0x61, 0x6c, 0x61, 0x68, 0x61,
+                                0x48, 0x89, 0x45, 0xd0, 0xc7, 0x45, 0xd8, 0x6c, 0x70, 0x70, 0x61])
+        guard let first = raw.range(of: original),
+              raw.range(of: original, in: first.upperBound..<raw.endIndex) == nil else {
+            return raw
+        }
+        var patched = raw
+        patched.replaceSubrange(first, with: replacement)
         return patched
     }
 

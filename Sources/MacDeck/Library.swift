@@ -442,6 +442,12 @@ struct LaunchPlan {
         if let prefix = environment["WINEPREFIX"] { try DependencyInstaller.applyCLRPolicy(prefix: URL(fileURLWithPath: prefix), environment: &environment) }
         let profiles = GameProfileStore(disk: disk)
         try profiles.apply(game, environment: &environment)
+        if game.kind == .windows,
+           game.steamAppID == "5099290",
+           (try? profiles.profile(game))?.chromiumNoSandbox == true,
+           !arguments.contains("--no-sandbox") {
+            arguments.append("--no-sandbox")
+        }
         let plan = LaunchPlan(executable: executable, arguments: arguments, environment: environment,
                           workingDirectory: URL(fileURLWithPath: game.path).deletingLastPathComponent())
         if verifyProfile { try profiles.verify(game, plan: plan) }

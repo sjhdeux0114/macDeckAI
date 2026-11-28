@@ -646,7 +646,7 @@ enum SelfTests {
         let fixedWine = RuntimeUpdater.patchWineGameModePlist(oldWine)
         let fixedPlist = try PropertyListSerialization.propertyList(from: fixedWine.subdata(in: 6..<(6 + 936)), format: nil) as! [String: Any]
         try check(fixedWine.count == oldWine.count && fixedWine.prefix(6) == oldWine.prefix(6) && fixedWine.suffix(4) == oldWine.suffix(4), "Game Mode patch preserves executable size and bytes outside the plist")
-        try check(fixedPlist["LSSupportsGameMode"] as? Bool == true && fixedPlist["LSApplicationCategoryType"] as? String == "public.app-category.games" && fixedPlist["LSUIElement"] == nil, "Game Mode opt-in fits the actual 936-byte Wine plist instead of silently skipping")
+        try check(fixedPlist["LSSupportsGameMode"] as? Bool == true && fixedPlist["LSApplicationCategoryType"] as? String == "public.app-category.games" && fixedPlist["LSUIElement"] == nil && (fixedPlist["NSMicrophoneUsageDescription"] as? String)?.isEmpty == false, "Game Mode and microphone usage opt-in fit the actual 936-byte Wine plist instead of silently skipping")
         try check(fixedPlist["NSPrincipalClass"] as? String == "WineApplication" && RuntimeUpdater.patchWineGameModePlist(fixedWine) == fixedWine, "Game Mode patch preserves Wine application class and is idempotent")
         let epicClient = EpicClient(disk: disk)
         try check(epicClient.prefix.path == disk.bottles.appendingPathComponent("EpicGames").path, "Epic prefix is located in dedicated Bottles/EpicGames folder")
@@ -707,6 +707,91 @@ enum SelfTests {
         try check(patchApplied && patchedBytes == expectedPatchBytes && FileManager.default.fileExists(atPath: origBak.path), "applyDirectoryPreparationPatch safely replaces conditional jump with jmp and preserves backup")
         try check(epicClient.applyDirectoryPreparationPatch(), "applyDirectoryPreparationPatch is idempotent on already patched binary")
         try EpicRendererTests.run(root: root) { value, label in try check(value, label) }
+        // Dub Night Live (steam:5099290) exact profile, user32 IsWindowArranged patch, and WineFonts regression checks
+        let dnlDisk = LibraryDisk(root: root.appendingPathComponent("DNLRegression"))
+        let dnlProfiles = GameProfileStore(disk: dnlDisk)
+        let dnlSteamExe = dnlDisk.bottles.appendingPathComponent("Steam/drive_c/Program Files (x86)/Steam/steam.exe")
+        try FileManager.default.createDirectory(at: dnlSteamExe.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0x4d, 0x5a]).write(to: dnlSteamExe)
+        var dnlGame = Game(name: "Dub Night Live", path: dnlSteamExe.path, kind: .windows, arguments: ["-applaunch", "5099290"], prefix: dnlDisk.bottles.appendingPathComponent("Steam").path)
+        dnlGame.steamAppID = "5099290"
+        let dnlPlan = try LaunchPlan.make(game: dnlGame, wine: fakeWineBin.path, disk: dnlDisk)
+        try check(dnlPlan.arguments.contains("--no-sandbox") && dnlPlan.arguments.filter({ $0 == "--no-sandbox" }).count == 1, "Dub Night Live exact Steam App ID 5099290 receives --no-sandbox")
+        var dnlPreArg = dnlGame; dnlPreArg.arguments = ["-applaunch", "5099290", "--no-sandbox"]
+        let dnlPrePlan = try LaunchPlan.make(game: dnlPreArg, wine: fakeWineBin.path, disk: dnlDisk)
+        try check(dnlPrePlan.arguments.filter({ $0 == "--no-sandbox" }).count == 1, "Dub Night Live launch does not duplicate --no-sandbox")
+        var decoyDNL = Game(name: "Dub Night Live", path: dnlSteamExe.path, kind: .windows, arguments: ["-applaunch", "952060"], prefix: dnlDisk.bottles.appendingPathComponent("Steam").path)
+        decoyDNL.steamAppID = "952060"
+        let decoyPlan = try LaunchPlan.make(game: decoyDNL, wine: fakeWineBin.path, disk: dnlDisk)
+        try check(!decoyPlan.arguments.contains("--no-sandbox"), "Display name match without exact App ID 5099290 never receives --no-sandbox")
+        let steamClientGame = Game(name: "Steam · Big Picture", path: dnlSteamExe.path, kind: .windows, arguments: ["-gamepadui"], prefix: dnlDisk.bottles.appendingPathComponent("Steam").path)
+        let steamClientPlan = try LaunchPlan.make(game: steamClientGame, wine: fakeWineBin.path, disk: dnlDisk)
+        try check(!steamClientPlan.arguments.contains("--no-sandbox"), "Shared Steam Big Picture client never receives Dub Night Live --no-sandbox")
+        var foreignSandboxRejected = false
+        do { try GameProfileStore.validate(GameProfile(id: "steam:952060", name: "RE3", engine: "RE", status: .failing, notes: "", chromiumNoSandbox: true)) } catch { foreignSandboxRejected = true }
+        try check(foreignSandboxRejected, "chromiumNoSandbox is rejected for non-5099290 Steam App IDs")
+        var protectedSandboxRejected = false
+        let dnlBaseline = try GameProfileStore.baseline(game: dnlGame, plan: dnlPlan)
+        do { try GameProfileStore.validate(GameProfile(id: "steam:5099290", name: "Dub Night Live", engine: "Electron", status: .failing, notes: "", chromiumNoSandbox: true, baseline: dnlBaseline)) } catch { protectedSandboxRejected = true }
+        try check(protectedSandboxRejected, "chromiumNoSandbox is rejected on baseline-protected profiles")
+        try check((try dnlProfiles.profile(dnlGame)).status == .failing, "Dub Night Live initial profile stays failing and is never auto-promoted")
+        func makeSyntheticUser32(is64: Bool) -> Data {
+            var buf = [UInt8](repeating: 0, count: 0x4000)
+            func put16(_ o: Int, _ v: UInt16) { buf[o] = UInt8(v & 0xff); buf[o + 1] = UInt8((v >> 8) & 0xff) }
+            func put32(_ o: Int, _ v: UInt32) { buf[o] = UInt8(v & 0xff); buf[o + 1] = UInt8((v >> 8) & 0xff); buf[o + 2] = UInt8((v >> 16) & 0xff); buf[o + 3] = UInt8((v >> 24) & 0xff) }
+            buf[0] = 0x4d; buf[1] = 0x5a
+            let marker = Array("Wine builtin DLL".utf8); buf.replaceSubrange(0x40..<(0x40 + marker.count), with: marker)
+            let pe = 0x80; put32(0x3c, UInt32(pe)); buf[pe] = 0x50; buf[pe + 1] = 0x45
+            let optsz = is64 ? 0xf0 : 0xe0
+            put16(pe + 4, is64 ? 0x8664 : 0x014c); put16(pe + 6, 2); put16(pe + 20, UInt16(optsz)); put16(pe + 22, 0x2022)
+            let opt = pe + 24; put16(opt, is64 ? 0x20b : 0x10b)
+            let dd0 = opt + (is64 ? 112 : 96)
+            let sec0 = opt + optsz
+            buf.replaceSubrange(sec0..<(sec0 + 5), with: Array(".text".utf8))
+            put32(sec0 + 8, 0x20); put32(sec0 + 12, 0x1000); put32(sec0 + 16, 0x1000); put32(sec0 + 20, 0x1000)
+            let sec1 = sec0 + 40
+            buf.replaceSubrange(sec1..<(sec1 + 6), with: Array(".edata".utf8))
+            let eVA: UInt32 = 0x2000; let eRP = 0x2000
+            var eb = [UInt8](repeating: 0, count: 40)
+            let funcsRVA = eVA + UInt32(eb.count); eb.append(contentsOf: [UInt8](repeating: 0, count: 8))
+            let namesRVA = eVA + UInt32(eb.count); eb.append(contentsOf: [UInt8](repeating: 0, count: 8))
+            let ordsRVA = eVA + UInt32(eb.count); eb.append(contentsOf: [UInt8](repeating: 0, count: 4))
+            let dllRVA = eVA + UInt32(eb.count); eb.append(contentsOf: "user32.dll\0".utf8)
+            let n0 = eVA + UInt32(eb.count); eb.append(contentsOf: "AlphaFunc\0".utf8)
+            let n1 = eVA + UInt32(eb.count); eb.append(contentsOf: "ZetaFunc\0".utf8)
+            func eb32(_ o: Int, _ v: UInt32) { eb[o] = UInt8(v & 0xff); eb[o + 1] = UInt8((v >> 8) & 0xff); eb[o + 2] = UInt8((v >> 16) & 0xff); eb[o + 3] = UInt8((v >> 24) & 0xff) }
+            func eb16(_ o: Int, _ v: UInt16) { eb[o] = UInt8(v & 0xff); eb[o + 1] = UInt8((v >> 8) & 0xff) }
+            eb32(12, dllRVA); eb32(16, 1502); eb32(20, 2); eb32(24, 2); eb32(28, funcsRVA); eb32(32, namesRVA); eb32(36, ordsRVA)
+            eb32(Int(funcsRVA - eVA), 0x1000); eb32(Int(funcsRVA - eVA) + 4, 0x1008)
+            eb32(Int(namesRVA - eVA), n0); eb32(Int(namesRVA - eVA) + 4, n1)
+            eb16(Int(ordsRVA - eVA), 0); eb16(Int(ordsRVA - eVA) + 2, 1)
+            buf.replaceSubrange(eRP..<(eRP + eb.count), with: eb)
+            put32(sec1 + 8, UInt32(eb.count)); put32(sec1 + 12, eVA); put32(sec1 + 16, 0x1000); put32(sec1 + 20, UInt32(eRP))
+            put32(dd0, eVA); put32(dd0 + 4, UInt32(eb.count))
+            return Data(buf)
+        }
+        let syn64 = makeSyntheticUser32(is64: true), patched64 = RuntimeUpdater.patchWineUser32IsWindowArranged(syn64)
+        try check(patched64.count == syn64.count && patched64.range(of: Data("IsWindowArranged\0".utf8)) != nil && patched64[0x1020..<0x1023] == Data([0x31, 0xc0, 0xc3]) && RuntimeUpdater.patchWineUser32IsWindowArranged(patched64) == patched64, "RuntimeUpdater patches x86_64 user32.dll with IsWindowArranged stub idempotently")
+        let syn32 = makeSyntheticUser32(is64: false), patched32 = RuntimeUpdater.patchWineUser32IsWindowArranged(syn32)
+        try check(patched32.count == syn32.count && patched32.range(of: Data("IsWindowArranged\0".utf8)) != nil && patched32[0x1020..<0x1025] == Data([0x31, 0xc0, 0xc2, 0x04, 0x00]) && RuntimeUpdater.patchWineUser32IsWindowArranged(patched32) == patched32, "RuntimeUpdater patches i386 user32.dll with stdcall IsWindowArranged stub idempotently")
+        try check(RuntimeUpdater.patchWineUser32IsWindowArranged(Data("not-a-pe".utf8)) == Data("not-a-pe".utf8), "RuntimeUpdater refuses non-PE data for user32.dll patch")
+        let caOrig = Data([0x90, 0x90, 0x48, 0xb8, 0x75, 0x6f, 0x75, 0x61, 0x20, 0x66, 0x65, 0x64, 0x48, 0x89, 0x45, 0xd0, 0xc7, 0x45, 0xd8, 0x6c, 0x70, 0x70, 0x61, 0x90])
+        let caMidi = Data([0x48, 0xb8, 0x75, 0x6f, 0x75, 0x61, 0x20, 0x66, 0x65, 0x64, 0x48, 0x89, 0x85, 0xc0, 0xfd, 0xff, 0xff])
+        let caSample = caOrig + caMidi
+        let caPatched = RuntimeUpdater.patchWineCoreAudioHALOutput(caSample)
+        let caExpected = Data([0x90, 0x90, 0x48, 0xb8, 0x75, 0x6f, 0x75, 0x61, 0x6c, 0x61, 0x68, 0x61, 0x48, 0x89, 0x45, 0xd0, 0xc7, 0x45, 0xd8, 0x6c, 0x70, 0x70, 0x61, 0x90]) + caMidi
+        try check(caPatched == caExpected && RuntimeUpdater.patchWineCoreAudioHALOutput(caPatched) == caPatched, "RuntimeUpdater patches winecoreaudio.so get_audiounit to HALOutput idempotently while preserving MIDI DefaultOutput")
+        try check(RuntimeUpdater.patchWineCoreAudioHALOutput(caOrig + caOrig) == caOrig + caOrig, "RuntimeUpdater refuses ambiguous duplicate get_audiounit matches")
+        let fontEnvMSync = WineFonts.regeditEnvironment(prefix: dnlDisk.bottles.appendingPathComponent("Steam"), wine: fakeWineBin.path, msync: true)
+        let fontEnvNoMSync = WineFonts.regeditEnvironment(prefix: dnlDisk.bottles.appendingPathComponent("Steam"), wine: fakeWineBin.path, msync: false)
+        try check(fontEnvMSync["WINEMSYNC"] == "1" && fontEnvMSync["WINEESYNC"] == "0" && fontEnvMSync["WINEMSYNC_QLIMIT"] == "512" && (fontEnvMSync["WINEDLLOVERRIDES"]?.contains("mscoree,mshtml=") == true), "WineFonts regedit environment aligns with Steam MSync and suppresses Mono/Gecko prompts")
+        try check(fontEnvNoMSync["WINEMSYNC"] == "0" && fontEnvNoMSync["WINEMSYNC_QLIMIT"] == nil, "WineFonts fallback environment cleanly disables MSync when needed")
+        let fontPrefix = root.appendingPathComponent("FontPrefix")
+        try FileManager.default.createDirectory(at: fontPrefix.appendingPathComponent("drive_c/windows/Fonts"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: fontPrefix.appendingPathComponent("drive_c/windows/Fonts/MacDeckKorean.ttc").path, withDestinationPath: "/nonexistent/broken.ttc")
+        try Data("ok\n".utf8).write(to: fontPrefix.appendingPathComponent(WineFonts.markerName))
+        try WineFonts.prepare(prefix: fontPrefix, wine: fakeWineBin.path)
+        try check((try? FileManager.default.destinationOfSymbolicLink(atPath: fontPrefix.appendingPathComponent("drive_c/windows/Fonts/MacDeckKorean.ttc").path)) == "/System/Library/Fonts/AppleSDGothicNeo.ttc", "WineFonts repairs broken Korean font symlinks idempotently")
         print("\(checks) checks passed")
     }
 }

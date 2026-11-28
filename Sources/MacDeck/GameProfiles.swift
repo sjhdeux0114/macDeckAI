@@ -36,6 +36,7 @@ struct GameProfile: Codable, Identifiable {
     var d3d9YieldFix: Bool? = nil
     var requiredRuntimes: [String]? = nil
     var epicMetalFix: Bool? = nil
+    var chromiumNoSandbox: Bool? = nil
     var baseline: GameBaseline?
     var updated = Date()
 }
@@ -66,7 +67,8 @@ struct GameProfileStore {
             GameProfile(id: "steam:601150", name: "Devil May Cry 5", engine: "RE Engine", status: .failing, notes: "2026-10-19 Apple 공통 렌더러에서 로딩 중 크래시·macOS 로그아웃 사용자 보고. WindowServer WATCHDOG 기록 확인, 인과관계 미확정. 과거 DXMT GS/TS 수정 후 렉 해소 보고는 보존. 해당 App ID의 DXMT 복귀는 재검증 필요하며 정상 기준을 자동 갱신하지 않음.", revision: 2),
             GameProfile(id: "steam:220440", name: "DmC Devil May Cry", engine: "Unreal Engine 3 / Direct3D 9 / CLR 4", status: .failing, notes: "2026-10-19 실행 직후 종료 사용자 보고. PE32 CLR 4 헤더와 mscoree.dll import 실패 확인. .NET 4 의존성 격리 검증 중. DMC5와 별도 게임이며 공유 Steam의 CLR 설정을 자동 변경하지 않음."),
             GameProfile(id: "steam:214830", name: "Half Minute Hero: Super Mega Neo Climax Ultimate Boy / 용사30", engine: "Direct3D 9", status: .failing, notes: "최신 사용자 보고: 실행 실패. 이전 D9VK 실험은 안정 구동으로 승격하지 않음."),
-            GameProfile(id: "steam:1245620", name: "ELDEN RING / 엘든링", engine: "FromSoftware / Direct3D 12", status: .userReportedWorking, notes: "사용자 실기 검증 완료: 1920×1200 해상도 전체화면 60 FPS 구동 확인 (격리 런타임 Apple D3DMetal + MSync1 + Metal3(D3DM_MTL4=0) + SDL 패드 연동). 장시간 플레이 시 발열 및 안정성은 지속 관찰 필요.", revision: 2)
+            GameProfile(id: "steam:1245620", name: "ELDEN RING / 엘든링", engine: "FromSoftware / Direct3D 12", status: .userReportedWorking, notes: "사용자 실기 검증 완료: 1920×1200 해상도 전체화면 60 FPS 구동 확인 (격리 런타임 Apple D3DMetal + MSync1 + Metal3(D3DM_MTL4=0) + SDL 패드 연동). 장시간 플레이 시 발열 및 안정성은 지속 관찰 필요.", revision: 2),
+            GameProfile(id: "steam:5099290", name: "Dub Night Live", engine: "Electron 39 / Chromium 142 (D3D11 / DXMT)", status: .failing, notes: "2026-11-28 user32.dll의 IsWindowArranged 누락으로 전체화면 표시 직후 DelayLoadFailureHook 크래시, AudioService PreSandboxHook 반복 종료, winecoreaudio.so get_audiounit의 DefaultOutput 고정으로 인한 마이크 입력 실패(-10879)를 확인. 런타임 user32.dll IsWindowArranged 스텁·winecoreaudio.so HALOutput 전환·NSMicrophoneUsageDescription·exact App ID 전용 --no-sandbox 적용으로 Steam 온라인·DXMT Metal 출력·MacBook Pro 마이크 48kHz 캡처(1920/1920 프레임)를 확인. 실제 멀티플레이·장시간 플레이는 사용자 확인 대기(자동 승격 없음).", revision: 3, chromiumNoSandbox: true)
         ]
     }
     func load() throws -> GameProfileDatabase {
@@ -86,6 +88,7 @@ struct GameProfileStore {
         guard profile.hmhClearFix != true || (profile.id == "steam:214830" && profile.hmhMetalFix == true && profile.baseline == nil) else { throw DeckError.message("용사30 Clear 후보는 exact App ID214830 직접 Metal 프로필에만 적용할 수 있습니다.") }
         guard profile.dxmtMarshalFix != true || (profile.id == "steam:601150" && profile.steamRenderer == .dxmt && profile.baseline == nil) else { throw DeckError.message("GS/TS 보완판은 보호 기준이 없는 DMC5 DXMT 프로필에만 적용할 수 있습니다.") }
         guard profile.d3d9YieldFix != true || (profile.id.hasPrefix("steam:") && profile.baseline == nil) else { throw DeckError.message("D3D9 CPU 스핀 완화(d3d9YieldFix)는 보호 기준이 없는 Steam 프로필에만 적용할 수 있습니다.") }
+        guard profile.chromiumNoSandbox != true || (profile.id == "steam:5099290" && profile.baseline == nil) else { throw DeckError.message("Chromium 샌드박스 비활성화(--no-sandbox)는 보호 기준이 없는 정확한 Dub Night Live(5099290) 프로필에만 적용할 수 있습니다.") }
         guard Set(profile.requiredRuntimes ?? []).isSubset(of: Set(DependencyCatalog.packages.map(\.id))) else { throw DeckError.message("지원하지 않는 필수 런타임 ID입니다.") }
         guard Set(profile.environment.keys).isSubset(of: keys),
               profile.environment.values.allSatisfy({ $0.count <= 4096 && !$0.contains("\n") && !$0.contains("\0") }) else {
