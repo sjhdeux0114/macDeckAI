@@ -1,6 +1,6 @@
 # MacDeck 누적 작업 기록
 
-> 최신 빌드 완료 · 배포 인증 대기(2026-11-28, v0.6.1): Dub Night Live(`steam:5099290`, Electron 39/Chromium 142) 구동 불가·5초 뒤 종료(`SwapDeviceContextState` abort)·마이크 캡처 실패·Steam 첫 설치 한글 글꼴 등록 오류를 모두 해결했다. 번들 Wine 10.0 `user32.dll`(x64/x86) `IsWindowArranged` 스텁, `winecoreaudio.so` `get_audiounit` `HALOutput` 전환(`-10879` 해결), DXMT v0.80 `d3d11.dll` `SwapDeviceContextState` 안전 반환 패치(`exit 3` 해결), `NSMicrophoneUsageDescription`, exact `steam:5099290` 전용 `--no-sandbox` 프로필, `WineFonts` MSync 정합·30초 대기·폴백을 구현하고 `RuntimeUpdater`에도 보존 반영했다. 앱 자체검사 **246개**, deep/strict 서명, 패치 테스트 4종, 신규 MSync prefix 한글 글꼴 등록(0.23s), Steam 온라인 Dub Night Live 30초 무크래시·Metal HUD(`DXMT D3D11 FL_11_1`, 100.00 FPS)·마이크 캘리브레이션(`+21 ms`, 368,640/368,640 프레임), `MacDeck-v0.6.1.dmg`(510 MiB, SHA-256 `d3ac298c99eb8c239784b060d9139bed619083b0ad42230b1e8777a433ace946`) 읽기 전용 마운트 내부 앱 246검사·서명까지 PASS. 로컬 커밋 완료 후 GitHub 푸시·v0.6.1 릴리즈 업로드를 위한 GitHub 인증 대기 중.
+> 배포 완료(2026-11-28, v0.6.1): Dub Night Live(`steam:5099290`, Electron 39/Chromium 142) 구동 불가·5초 뒤 종료(`SwapDeviceContextState` abort)·마이크 캡처 실패(`winecoreaudio.so` `HALOutput`)·Steam 첫 설치 한글 글꼴 등록 오류를 모두 해결했다. 앱 자체검사 **246개**, deep/strict 서명, 패치 테스트 4종, 신규 MSync prefix 한글 글꼴 등록(0.23s), Steam 온라인 Dub Night Live 30초 무크래시·Metal HUD(100.00 FPS)·마이크 캘리브레이션(`+21 ms`, 368,640/368,640 프레임), `MacDeck-v0.6.1.dmg`(535,222,478 bytes, SHA-256 `d3ac298c99eb8c239784b060d9139bed619083b0ad42230b1e8777a433ace946`) 내부 앱 246검사·서명 PASS. 코드 `ef25d03` 푸시, GitHub `v0.6.1` 사전 릴리즈 게시 및 서버 SHA-256 digest 일치 검증 완료.
 
 > 현재 인계(2026-10-24): PC 초기화 전 다른 Mac용 [인계 문서](docs/PC-MIGRATION-HANDOFF.ko.md)를 작성했습니다. 코드·배포 기준, Git 미포함 데이터 위치, 별도 백업 필요 항목, 새 Mac 빌드/복원/검증 순서를 보존합니다. 실제 사용자 데이터 백업·새 PC 복원은 수행하지 않았으며 다음 작업은 비공개 데이터 보관 및 새 Mac 검증입니다.
 
@@ -2262,3 +2262,13 @@ Wine 실행·다운로드·GUI 검사는 실행 환경에 따라 샌드박스 �
   - Steam 온라인 상태 Dub Night Live 30초 연속 실기 테스트: **30초 무크래시 생존**, Apple M5 Metal HUD **`100.00 FPS`(GPU `1.57ms`, `DXMT D3D11 FL_11_1 v0.80`)**, 마이크 캘리브레이션 **`+21 ms` 측정 및 7.7초 테이크 368,640/368,640 프레임 무손실 전달**, Steam 워크숍/커뮤니티 로드 확인(`evidence/dub-night-live-v061-swapfix-100fps.png`).
   - 최종 `dist/MacDeck-v0.6.1.dmg`(510 MiB, SHA-256 `d3ac298c99eb8c239784b060d9139bed619083b0ad42230b1e8777a433ace946`): `hdiutil verify` PASS, 읽기 전용 마운트 내부 `MacDeck.app` **246 checks passed** 및 `codesign --verify --deep --strict` PASS 후 정상 언마운트.
 - 남은 작업: 로컬 커밋 → 사용자 GitHub 인증 확보 후 `origin/main` 푸시 및 GitHub `v0.6.1` 릴리즈(`MacDeck-v0.6.1.dmg`, `.sha256`) 게시·해시 검증. Steam Big Picture 내부에서 직접 Dub Night Live를 실행할 경우 Steam이 `--no-sandbox`를 전달하지 않으므로 MacDeck의 실행 버튼 사용(또는 Steam 시작 옵션 `--no-sandbox` 설정)을 안내한다.
+
+
+### 2026-11-28 · v0.6.1 GitHub 푸시 및 릴리즈 배포 완료
+
+- Git 작성자를 `sjhdeux <sjhdeux@gmail.com>`으로 통일(`7de559d`, `ef25d03`)하고 공식 GitHub CLI `gh 2.106.0`(arm64, SHA-256 검증)를 `~/.local/bin/gh`에 설치, 사용자 브라우저 인증 완료 후 `origin/main`에 푸시 완료(`199a657..ef25d03`).
+- GitHub **v0.6.1 사전 릴리즈** 공개 완료: https://github.com/sjhdeux0114/macDeckAI/releases/tag/v0.6.1 (대상 커밋 `ef25d032da0112dfde53d9c2a4739b4b2d98ac79`).
+- 자산 업로드 및 서버 SHA-256 digest 일치 API 검증 완료:
+  - `MacDeck-v0.6.1.dmg`: **535,222,478 bytes**, `uploaded`, SHA-256 `d3ac298c99eb8c239784b060d9139bed619083b0ad42230b1e8777a433ace946` (`match=True`).
+  - `MacDeck-v0.6.1.dmg.sha256`: **90 bytes**, `uploaded`, SHA-256 `3a875f71e110d9047e1bfea21ad7318ccfceaa9db8745bfffa5ff52ccf006c46` (`match=True`).
+- 첫 `gh release create` 시도에서 짧은 SHA 422 및 대용량 자산 재시도 422가 발생해 draft 릴리즈 + HTTP/1.1 스트리밍 업로드 후 공개 전환으로 정상 완료했다. 배포 완료 기록을 커밋·푸시하고 마무리한다.
